@@ -7,14 +7,13 @@ name = "pyXRocketAPI"
 dynamic = ["version"]
 description = "Python client for the xRocket Pay API"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "Badiboy" }]
 keywords = ["xrocket", "pay", "crypto", "payments", "api"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ["requests>=2.28"]
 

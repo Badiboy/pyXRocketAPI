@@ -3,10 +3,12 @@ from unittest.mock import patch
 
 from pyXRocketAPI import Cheque, ChequesList, Health, xPage, xRocketAPIException, xRocketPayAPI
 from pyXRocketAPI import api as api_module
+from pyXRocketAPI.version import __version__
 from pyXRocketAPI.models import (
     Balance,
     ChequeCallback,
     ChequeUrl,
+    CursorPagination,
     Invoice,
     InvoiceBlockchainTransaction,
     InvoiceCallback,
@@ -24,6 +26,12 @@ from pyXRocketAPI.models import (
     Payout,
     PayoutCallback,
     Rate,
+    Swap,
+    SwapAsset,
+    SwapEstimate,
+    SwapRoute,
+    SwapRouteParams,
+    SwapsList,
     Withdrawal,
     WithdrawalCallback,
     WithdrawalQuotas,
@@ -54,6 +62,9 @@ class XRocketPayAPITests(unittest.TestCase):
         self.request.return_value = response
         return xRocketPayAPI(token=token, timeout=5)
 
+    def test_package_version_is_1_0_0(self):
+        self.assertEqual(__version__, "1.0.0")
+
     def test_public_health_requires_no_token(self):
         client = self.client(Response(data={
             "status": "ok",
@@ -81,15 +92,17 @@ class XRocketPayAPITests(unittest.TestCase):
     def test_invoice_body_preserves_false_and_uses_camel_case(self):
         client = self.client(Response(201, {"id": "invoice-1", "links": {"webLink": "https://pay.example"}}))
         invoice = client.create_invoice(
-            price_currency="USDT", price_amount="10.00", client_invoice_id="order-1", is_fee_paid_by_user=False
+            price_currency="USDT", price_amount="10.00", client_invoice_id="order-1"
         )
         self.assertEqual(invoice.links.webLink, "https://pay.example")
         method, url = self.request.call_args.args[:2]
         kwargs = self.request.call_args.kwargs
         self.assertEqual((method, url), ("POST", "https://pay.api.xrocket.exchange/api/v1/invoices"))
         self.assertEqual(kwargs["json"], {
-            "priceCurrency": "USDT", "priceAmount": "10.00", "clientInvoiceId": "order-1", "isFeePaidByUser": False,
+            "priceCurrency": "USDT", "priceAmount": "10.00", "clientInvoiceId": "order-1",
         })
+        with self.assertRaises(TypeError):
+            client.create_invoice(price_currency="USDT", is_fee_paid_by_user=False)
 
     def test_invoice_deserializes_all_nested_response_schemas(self):
         client = self.client(Response(data={
@@ -207,6 +220,95 @@ class XRocketPayAPITests(unittest.TestCase):
         self.assertEqual((blockchain.payAmount, blockchain.receiveAmount, blockchain.tx.amount), (4.0, 3.8, 4.0))
         self.assertEqual((payout.amount, withdrawal.amount, rate.rate), (5.5, 6.25, 291.87))
         self.assertEqual((address.minAmount, quotas.withdrawMinSize, quotas.withdrawFee, quotas.precision, error.amount), (0.01, 0.001, 0.003, 6, 7.5))
+
+    def test_swap_models_decode_numeric_values_and_list_pagination(self):
+        swap_source = {
+            "id": "swap-1", "status": "pending", "fromAsset": "USDT", "toAsset": "BTC",
+            "fromAmount": "100.5", "toAmount": "0.001", "rate": "0.00001", "clientOrderId": "order-1",
+        }
+        swap = Swap.de_json(swap_source)
+        estimate = SwapEstimate.de_json({
+            "fromAsset": "USDT", "toAsset": "BTC", "fromAmount": "100.5", "toAmount": "0.001", "rate": "0.00001",
+        })
+        route = SwapRoute.de_json({
+            "assetIn": {"code": "USDT"}, "assetOut": {"code": "BTC"},
+            "params": {"minAmount": "1.5", "maxAmount": "10000"},
+        })
+        swaps = SwapsList.de_json({"items": [swap_source], "pagination": {"total": 1, "next": "cursor-2"}})
+
+        self.assertEqual((swap.fromAmount, swap.toAmount, swap.rate), (100.5, 0.001, 0.00001))
+        self.assertEqual((estimate.fromAmount, estimate.toAmount, estimate.rate), (100.5, 0.001, 0.00001))
+        self.assertIsInstance(route.assetIn, SwapAsset)
+        self.assertIsInstance(route.params, SwapRouteParams)
+        self.assertEqual((route.params.minAmount, route.params.maxAmount), (1.5, 10000.0))
+        self.assertIsInstance(swaps.items[0], Swap)
+        self.assertIsInstance(swaps.pagination, CursorPagination)
+
+    def test_create_swap_serializes_exact_in_amount(self):
+        client = self.client(Response(201, {
+            "id": "swap-1", "status": "pending", "fromAsset": "USDT", "toAsset": "BTC",
+            "fromAmount": "100.5", "toAmount": "0.001", "rate": "0.00001", "clientOrderId": "order-1",
+        }))
+
+        swap = client.create_swap("USDT", "BTC", "order-1", amount=100.5)
+
+        self.assertIsInstance(swap, Swap)
+        self.assertEqual(self.request.call_args.args[:2], ("POST", "https://pay.api.xrocket.exchange/api/v1/swap"))
+        self.assertEqual(self.request.call_args.kwargs["json"], {
+            "fromAsset": "USDT", "toAsset": "BTC", "clientOrderId": "order-1", "amount": "100.5",
+        })
+
+    def test_estimate_swap_serializes_exact_out_amount(self):
+        client = self.client(Response(data={
+            "fromAsset": "USDT", "toAsset": "BTC", "fromAmount": "100", "toAmount": "0.001", "rate": "0.00001",
+        }))
+
+        estimate = client.estimate_swap("USDT", "BTC", receive_amount=0.001)
+
+        self.assertIsInstance(estimate, SwapEstimate)
+        self.assertEqual(self.request.call_args.args[:2], ("POST", "https://pay.api.xrocket.exchange/api/v1/swap/estimate"))
+        self.assertEqual(self.request.call_args.kwargs["json"], {
+            "fromAsset": "USDT", "toAsset": "BTC", "receiveAmount": "0.001",
+        })
+
+    def test_swap_amount_modes_reject_both_or_neither_before_request(self):
+        client = self.client(Response(data={}))
+
+        with self.assertRaises(ValueError):
+            client.estimate_swap("USDT", "BTC")
+        with self.assertRaises(ValueError):
+            client.estimate_swap("USDT", "BTC", amount="1", receive_amount="2")
+        with self.assertRaises(TypeError):
+            client.estimate_swap("USDT", "BTC", amount=True)
+
+        self.assertEqual(self.request.call_count, 0)
+
+    def test_swap_queries_deserialize_typed_responses(self):
+        client = self.client(Response(data={
+            "items": [{
+                "id": "swap-1", "status": "completed", "fromAsset": "USDT", "toAsset": "BTC",
+                "fromAmount": "100", "toAmount": "0.001", "rate": "0.00001", "clientOrderId": "order-1",
+            }], "pagination": {"total": 1, "next": None},
+        }))
+        swaps = client.get_swaps_list(cursor="next", limit=10)
+        self.assertIsInstance(swaps, SwapsList)
+        self.assertIsInstance(swaps.items[0], Swap)
+        self.assertEqual(self.request.call_args.kwargs["params"], {"cursor": "next", "limit": 10})
+
+        self.request.return_value = Response(data={"id": "swap-2", "status": "pending", "fromAsset": "USDT", "toAsset": "BTC", "fromAmount": "1", "toAmount": "0.1", "rate": "0.1", "clientOrderId": "order-2"})
+        self.assertIsInstance(client.get_swap_info("swap-2"), Swap)
+        self.assertEqual(self.request.call_args.args[:2], ("GET", "https://pay.api.xrocket.exchange/api/v1/swap/swap-2"))
+
+        self.request.return_value = Response(data={"items": [{"code": "USDT"}]})
+        self.assertIsInstance(client.get_swap_input_assets(asset_out="BTC")[0], SwapAsset)
+        self.assertEqual(self.request.call_args.kwargs["params"], {"assetOut": "BTC"})
+        self.assertIsInstance(client.get_swap_output_assets(asset_in="USDT")[0], SwapAsset)
+        self.assertEqual(self.request.call_args.kwargs["params"], {"assetIn": "USDT"})
+
+        self.request.return_value = Response(data={"assetIn": {"code": "USDT"}, "assetOut": {"code": "BTC"}, "params": {"minAmount": "1", "maxAmount": "100"}})
+        route = client.get_swap_route_params("USDT", "BTC")
+        self.assertIsInstance(route, SwapRoute)
+        self.assertEqual(self.request.call_args.kwargs["params"], {"assetIn": "USDT", "assetOut": "BTC"})
 
     def test_invoice_payment_deserializes_transaction_subschemas(self):
         client = self.client(Response(data={

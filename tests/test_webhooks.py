@@ -10,6 +10,8 @@ from pyXRocketAPI import (
     Payout,
     PayoutWebhook,
     PaymentStatusChangedWebhook,
+    Swap,
+    SwapWebhook,
     UnknownWebhook,
     Withdrawal,
     WithdrawalWebhook,
@@ -93,6 +95,36 @@ class XRocketWebhookTests(unittest.TestCase):
                 })
                 self.assertIsInstance(event, webhook_class)
                 self.assertIsInstance(event.data, data_class)
+
+    def test_parses_and_verifies_swap_status_changed_webhook(self):
+        body, headers = signed_webhook({
+            "id": "delivery-swap-1",
+            "timestamp": "2025-01-01T00:00:00.000Z",
+            "type": "swap",
+            "data": {
+                "event": "swap_status_changed",
+                "swap": {
+                    "id": "swap-1", "status": "completed", "fromAsset": "USDT", "toAsset": "BTC",
+                    "fromAmount": "100.5", "toAmount": "0.001", "rate": "0.00001", "clientOrderId": "order-1",
+                },
+            },
+        })
+
+        event = parse_and_verify_webhook(body, headers, WEBHOOK_SECRET)
+
+        self.assertIsInstance(event, SwapWebhook)
+        self.assertIsInstance(event.data.swap, Swap)
+        self.assertEqual(event.data.event, "swap_status_changed")
+        self.assertEqual(event.data.swap.fromAmount, 100.5)
+
+    def test_returns_unknown_webhook_for_future_swap_event(self):
+        event = parse_webhook({
+            "id": "delivery-swap-2", "timestamp": "now", "type": "swap",
+            "data": {"event": "future_swap_event", "swap": {"id": "swap-1"}},
+        })
+
+        self.assertIsInstance(event, UnknownWebhook)
+        self.assertEqual(event.data["event"], "future_swap_event")
 
     def test_rejects_malformed_webhook_envelope(self):
         with self.assertRaises(xRocketWebhookParseException):

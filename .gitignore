@@ -220,3 +220,6 @@ __marimo__/
 
 # Local live tests may use real API credentials and must never be committed.
 tests_private/
+
+# Local API research and implementation notes.
+docs/

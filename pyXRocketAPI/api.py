@@ -4,7 +4,7 @@ from typing import Any
 import requests
 
 from .exceptions import xRocketAPIException
-from .models import App, Balance, Cheque, ChequeCallback, ChequeUrl, ChequesList, Currency, Health, Invoice, InvoiceCallback, InvoiceCustomer, InvoicePaymentAddress, InvoicePaymentsList, InvoiceUrl, InvoicesList, MassPayout, MassPayouts, Payout, PayoutCallback, PayoutsList, Rate, Withdrawal, WithdrawalCallback, WithdrawalLink, WithdrawalQuotas, WithdrawalsList, xPage, xRocketObject
+from .models import App, Balance, Cheque, ChequeCallback, ChequeUrl, ChequesList, Currency, Health, Invoice, InvoiceCallback, InvoiceCustomer, InvoicePaymentAddress, InvoicePaymentsList, InvoiceUrl, InvoicesList, MassPayout, MassPayouts, Payout, PayoutCallback, PayoutsList, Rate, Swap, SwapAsset, SwapEstimate, SwapRoute, SwapsList, Withdrawal, WithdrawalCallback, WithdrawalLink, WithdrawalQuotas, WithdrawalsList
 
 PRODUCTION_API_URL = "https://pay.api.xrocket.exchange"
 TESTNET_API_URL = "https://pay.api.testnet.xrocket.exchange"
@@ -56,6 +56,18 @@ class xRocketPayAPI:
         if isinstance(value, bool):
             raise TypeError("{} must be a string or number, not bool.".format(parameter_name))
         return str(value)
+
+    @staticmethod
+    def __swap_amount_mode(
+        amount: str | int | float | None, receive_amount: str | int | float | None
+    ) -> dict[str, str]:
+        """Validate and serialize one exact-in or exact-out swap amount."""
+        if (amount is None) == (receive_amount is None):
+            raise ValueError("Specify exactly one of amount or receive_amount.")
+        return xRocketPayAPI.__without_none(
+            amount=xRocketPayAPI.__number_as_string(amount, "amount"),
+            receiveAmount=xRocketPayAPI.__number_as_string(receive_amount, "receive_amount"),
+        )
 
     def __init__(
         self,
@@ -190,6 +202,110 @@ class xRocketPayAPI:
         )
         return [Rate.de_json(item) for item in data]
 
+    def create_swap(
+        self, from_asset: str, to_asset: str, client_order_id: str,
+        amount: str | int | float | None = None, receive_amount: str | int | float | None = None,
+    ) -> Swap:
+        """Create swap.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-create-swap
+
+        :param from_asset: Asset to swap from.
+        :param to_asset: Asset to swap to.
+        :param client_order_id: Merchant-provided idempotency key. Re-using a
+            value returns a conflict.
+        :param amount: Exact-in amount: how much of ``from_asset`` to spend.
+            Provide exactly one of ``amount`` or ``receive_amount``. A numeric
+            value is encoded as an API string.
+        :param receive_amount: Exact-out amount: how much of ``to_asset`` to
+            receive. Provide exactly one of ``amount`` or ``receive_amount``.
+            A numeric value is encoded as an API string.
+        :return: ``Swap``.
+        """
+        body = {"fromAsset": from_asset, "toAsset": to_asset, "clientOrderId": client_order_id}
+        body.update(self.__swap_amount_mode(amount, receive_amount))
+        return Swap.de_json(self._request("POST", "/api/v1/swap", body=body))
+
+    def estimate_swap(
+        self, from_asset: str, to_asset: str,
+        amount: str | int | float | None = None, receive_amount: str | int | float | None = None,
+    ) -> SwapEstimate:
+        """Estimate swap amounts and rate without creating it.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-estimate
+
+        :param from_asset: Asset to swap from.
+        :param to_asset: Asset to swap to.
+        :param amount: Exact-in amount: how much of ``from_asset`` to spend.
+            Provide exactly one of ``amount`` or ``receive_amount``. A numeric
+            value is encoded as an API string.
+        :param receive_amount: Exact-out amount: how much of ``to_asset`` to
+            receive. Provide exactly one of ``amount`` or ``receive_amount``.
+            A numeric value is encoded as an API string.
+        :return: ``SwapEstimate``.
+        """
+        body = {"fromAsset": from_asset, "toAsset": to_asset}
+        body.update(self.__swap_amount_mode(amount, receive_amount))
+        return SwapEstimate.de_json(self._request("POST", "/api/v1/swap/estimate", body=body))
+
+    def get_swaps_list(self, cursor: str | None = None, limit: int | None = None) -> SwapsList:
+        """Get application swaps.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-swaps
+
+        :param cursor: Cursor for pagination.
+        :param limit: No description is provided.
+        :return: ``SwapsList``.
+        """
+        return SwapsList.de_json(self._request(
+            "GET", "/api/v1/swaps", params=self.__without_none(cursor=cursor, limit=limit)
+        ))
+
+    def get_swap_info(self, swap_id: str) -> Swap:
+        """Get application swap info by id.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-swap
+
+        :param swap_id: Swap id (track id).
+        :return: ``Swap``.
+        """
+        return Swap.de_json(self._request("GET", "/api/v1/swap/{}".format(swap_id)))
+
+    def get_swap_input_assets(self, asset_out: str | None = None) -> list[SwapAsset]:
+        """Get available input assets, optionally filtered by a target asset.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-assets-in
+
+        :param asset_out: Target asset used to filter the result.
+        :return: ``list[SwapAsset]``.
+        """
+        data = self._request("GET", "/api/v1/swap/assets-in", params=self.__without_none(assetOut=asset_out))
+        return [SwapAsset.de_json(item) for item in data.get("items", [])]
+
+    def get_swap_output_assets(self, asset_in: str | None = None) -> list[SwapAsset]:
+        """Get available output assets, optionally filtered by a source asset.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-assets-out
+
+        :param asset_in: Source asset used to filter the result.
+        :return: ``list[SwapAsset]``.
+        """
+        data = self._request("GET", "/api/v1/swap/assets-out", params=self.__without_none(assetIn=asset_in))
+        return [SwapAsset.de_json(item) for item in data.get("items", [])]
+
+    def get_swap_route_params(self, asset_in: str, asset_out: str) -> SwapRoute:
+        """Get swap route params (min/max amounts) for an asset pair.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-params
+
+        :param asset_in: Source asset.
+        :param asset_out: Target asset.
+        :return: ``SwapRoute``.
+        """
+        return SwapRoute.de_json(self._request(
+            "GET", "/api/v1/swap/params", params={"assetIn": asset_in, "assetOut": asset_out}
+        ))
+
     def create_invoice(
         self,
         price_currency: str,
@@ -204,7 +320,6 @@ class xRocketPayAPI:
         callback: InvoiceCallback | None = None,
         url: InvoiceUrl | None = None,
         customer: InvoiceCustomer | None = None,
-        is_fee_paid_by_user: bool | None = None,
         data: Mapping[str, Any] | None = None,
         platform_id: str | None = None,
     ) -> Invoice:
@@ -224,7 +339,6 @@ class xRocketPayAPI:
         :param callback: Callback data as an ``InvoiceCallback`` instance.
         :param url: User redirect urls as an ``InvoiceUrl`` instance.
         :param customer: Customer info as an ``InvoiceCustomer`` instance.
-        :param is_fee_paid_by_user: If true, the user pays a commission.
         :param data: Custom user data passed through and returned in callbacks/webhooks (max size 4KB).
         :param platform_id: Platform identifier.
         :return: ``Invoice``.
@@ -238,7 +352,7 @@ class xRocketPayAPI:
             callback=self.__request_model(callback, InvoiceCallback, "callback"),
             url=self.__request_model(url, InvoiceUrl, "url"),
             customer=self.__request_model(customer, InvoiceCustomer, "customer"),
-            isFeePaidByUser=is_fee_paid_by_user, data=data, platformId=platform_id,
+            data=data, platformId=platform_id,
         )
         return Invoice.de_json(self._request("POST", "/api/v1/invoices", body=body))
 

@@ -1,3 +1,3 @@
 """Package version, read by the build configuration."""
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"

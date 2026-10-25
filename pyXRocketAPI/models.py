@@ -267,6 +267,7 @@ class InvoiceCustomer(Dictionaryable, xRocketObject):
     :param telegramUsername: Customer telegram username (without @).
     """
 
+    # noinspection shadowing-builtins
     def __init__(self, id=None, email=None, telegramId=None, telegramUsername=None):
         self.id = id
         self.email = email
@@ -649,6 +650,141 @@ class Rate(xRocketObject):
 
 
 # noinspection method-overriding
+class Swap(xRocketObject):
+    """A currency exchange performed from the application balance.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-create-swap
+
+    :param id: Swap id (track id).
+    :param status: Swap status. ``completed`` and ``cancelled`` are terminal;
+        ``pending``, ``failed`` and ``paused`` are non-terminal.
+    :param fromAsset: Asset swapped from.
+    :param toAsset: Asset swapped to.
+    :param fromAmount: Amount in ``fromAsset``.
+    :param toAmount: Guaranteed amount received in ``toAsset``. It is settled
+        on completion and reserved while pending.
+    :param rate: Applied rate.
+    :param clientOrderId: Merchant-provided idempotency key.
+    """
+    def __init__(self):
+        self.id = None
+        self.status = None
+        self.fromAsset = None
+        self.toAsset = None
+        self.fromAmount = None
+        self.toAmount = None
+        self.rate = None
+        self.clientOrderId = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(Swap, cls).de_json(data, process_mode=2)
+        for field in ("fromAmount", "toAmount", "rate"):
+            if getattr(instance, field) is not None:
+                setattr(instance, field, float(getattr(instance, field)))
+        return instance
+
+
+# noinspection method-overriding
+class SwapEstimate(xRocketObject):
+    """Estimated amounts and rate for a prospective currency exchange.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-estimate
+
+    :param fromAsset: Asset to swap from.
+    :param toAsset: Asset to swap to.
+    :param fromAmount: Amount in ``fromAsset``.
+    :param toAmount: Estimated amount in ``toAsset``.
+    :param rate: Estimated rate.
+    """
+    def __init__(self):
+        self.fromAsset = None
+        self.toAsset = None
+        self.fromAmount = None
+        self.toAmount = None
+        self.rate = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(SwapEstimate, cls).de_json(data, process_mode=2)
+        for field in ("fromAmount", "toAmount", "rate"):
+            if getattr(instance, field) is not None:
+                setattr(instance, field, float(getattr(instance, field)))
+        return instance
+
+
+# noinspection method-overriding
+class SwapAsset(xRocketObject):
+    """An asset available as one side of a swap route.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-assets-in
+
+    :param code: Asset code.
+    """
+    def __init__(self):
+        self.code = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        return super(SwapAsset, cls).de_json(data, process_mode=2)
+
+
+# noinspection method-overriding
+class SwapRouteParams(xRocketObject):
+    """Amount limits for a swap route.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-params
+
+    :param minAmount: Minimum amount in ``assetIn``.
+    :param maxAmount: Maximum amount in ``assetIn``.
+    """
+    def __init__(self):
+        self.minAmount = None
+        self.maxAmount = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(SwapRouteParams, cls).de_json(data, process_mode=2)
+        if instance.minAmount is not None:
+            instance.minAmount = float(instance.minAmount)
+        if instance.maxAmount is not None:
+            instance.maxAmount = float(instance.maxAmount)
+        return instance
+
+
+# noinspection method-overriding
+class SwapRoute(xRocketObject):
+    """Available input and output assets with limits for their swap route.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-params
+
+    :param assetIn: Route asset in.
+    :param assetOut: Route asset out.
+    :param params: Route parameters.
+    """
+    def __init__(self):
+        self.assetIn = None
+        self.assetOut = None
+        self.params = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(SwapRoute, cls).de_json(data, process_mode=2)
+        if instance.assetIn is not None:
+            instance.assetIn = SwapAsset.de_json(instance.assetIn)
+        if instance.assetOut is not None:
+            instance.assetOut = SwapAsset.de_json(instance.assetOut)
+        if instance.params is not None:
+            instance.params = SwapRouteParams.de_json(instance.params)
+        return instance
+
+
+# noinspection method-overriding
 class xPage(xRocketObject):
     """Base class for paginated xRocket Pay responses.
 
@@ -983,6 +1119,25 @@ class WithdrawalsList(xPage):
         data = cls.check_json(json_dict)
         instance = super(WithdrawalsList, cls).de_json(data)
         instance.items = [Withdrawal.de_json(item) for item in instance.items]
+        if instance.pagination is not None:
+            instance.pagination = CursorPagination.de_json(instance.pagination)
+        return instance
+
+
+# noinspection method-overriding
+class SwapsList(xPage):
+    """Paginated list of application swaps.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/swap-controller-get-swaps
+
+    :param items: Swaps.
+    :param pagination: Cursor pagination information.
+    """
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(SwapsList, cls).de_json(data)
+        instance.items = [Swap.de_json(item) for item in instance.items]
         if instance.pagination is not None:
             instance.pagination = CursorPagination.de_json(instance.pagination)
         return instance

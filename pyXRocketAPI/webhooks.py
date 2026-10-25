@@ -35,7 +35,7 @@ Use :func:`parse_and_verify_webhook` for the usual case::
 
 The returned object is one of :class:`InvoiceStatusChangedWebhook`,
 :class:`PaymentStatusChangedWebhook`, :class:`ChequeWebhook`,
-:class:`PayoutWebhook`, :class:`WithdrawalWebhook`, or
+:class:`PayoutWebhook`, :class:`WithdrawalWebhook`, :class:`SwapWebhook`, or
 :class:`UnknownWebhook`.
 
 The top-level webhook ``id`` identifies a delivery and remains stable across
@@ -71,7 +71,7 @@ from .exceptions import (
     xRocketWebhookSignatureException,
     xRocketWebhookUnsupportedVersionException,
 )
-from .models import Cheque, Invoice, InvoicePayment, Payout, Withdrawal, xRocketObject
+from .models import Cheque, Invoice, InvoicePayment, Payout, Swap, Withdrawal, xRocketObject
 
 
 # noinspection method-overriding
@@ -283,6 +283,57 @@ class WithdrawalWebhook(xRocketWebhook):
         return instance
 
 
+# noinspection method-overriding
+class SwapStatusChangedWebhookData(xRocketObject):
+    """Payload of a ``swap_status_changed`` webhook.
+
+    API: https://docs.xrocket.exchange/api/pay/webhooks
+
+    :param event: Event type. This value is ``swap_status_changed``.
+    :param swap: Updated swap.
+    """
+
+    def __init__(self):
+        self.event = None
+        self.swap = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        """Create the payload from a parsed webhook dictionary.
+
+        :param json_dict: Parsed swap-status-changed payload.
+        :return: ``SwapStatusChangedWebhookData``.
+        """
+        data = cls.check_json(json_dict)
+        instance = super(SwapStatusChangedWebhookData, cls).de_json(data, process_mode=2)
+        instance.swap = Swap.de_json(instance.swap)
+        return instance
+
+
+class SwapWebhook(xRocketWebhook):
+    """Webhook reporting a swap status update.
+
+    API: https://docs.xrocket.exchange/api/pay/webhooks
+
+    :param id: Unique webhook delivery id, can be used by the receiver for idempotency.
+    :param timestamp: When webhook was sent.
+    :param type: Webhook type. This value is ``swap``.
+    :param data: ``SwapStatusChangedWebhookData`` payload.
+    """
+
+    @classmethod
+    def de_json(cls, json_dict):
+        """Create the webhook from a parsed envelope dictionary.
+
+        :param json_dict: Parsed swap webhook envelope.
+        :return: ``SwapWebhook``.
+        """
+        data = cls.check_json(json_dict)
+        instance = super(SwapWebhook, cls).de_json(data)
+        instance.data = SwapStatusChangedWebhookData.de_json(instance.data)
+        return instance
+
+
 class UnknownWebhook(xRocketWebhook):
     """Webhook whose type or invoice event is not known to this library.
 
@@ -372,6 +423,8 @@ def parse_webhook(payload: bytes | bytearray | str | Mapping[str, Any]) -> xRock
     if webhook_type == "withdrawal":
         _require_mapping(envelope["data"], "data")
         return WithdrawalWebhook.de_json(envelope)
+    if webhook_type == "swap":
+        return _parse_swap_webhook(envelope)
     return UnknownWebhook.de_json(envelope)
 
 
@@ -466,6 +519,15 @@ def _parse_invoice_webhook(envelope: dict[str, Any]) -> xRocketWebhook:
         _require_mapping(data.get("invoice"), "data.invoice")
         _require_mapping(data.get("payment"), "data.payment")
         return PaymentStatusChangedWebhook.de_json(envelope)
+    return UnknownWebhook.de_json(envelope)
+
+
+def _parse_swap_webhook(envelope: dict[str, Any]) -> xRocketWebhook:
+    """Choose the typed swap webhook model using the nested event field."""
+    data = _require_mapping(envelope["data"], "data")
+    if data.get("event") == "swap_status_changed":
+        _require_mapping(data.get("swap"), "data.swap")
+        return SwapWebhook.de_json(envelope)
     return UnknownWebhook.de_json(envelope)
 
 
