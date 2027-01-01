@@ -1,13 +1,21 @@
 from collections.abc import Iterable, Mapping
+from enum import Enum as _Enum
 from typing import Any
 
 import requests
 
 from .exceptions import xRocketAPIException
 from .models import App, Balance, Cheque, ChequeCallback, ChequeUrl, ChequesList, Currency, Health, Invoice, InvoiceCallback, InvoiceCustomer, InvoicePaymentAddress, InvoicePaymentsList, InvoiceUrl, InvoicesList, MassPayout, MassPayouts, Payout, PayoutCallback, PayoutsList, Rate, Swap, SwapAsset, SwapEstimate, SwapRoute, SwapsList, Withdrawal, WithdrawalCallback, WithdrawalLink, WithdrawalQuotas, WithdrawalsList, xPage, xRocketObject
+from .models import MultiCheque, MultiChequeLinks, MultiChequesList, PersonalCheque, PersonalChequeLinks, PersonalChequesList
 
 PRODUCTION_API_URL = "https://pay.api.xrocket.exchange"
 TESTNET_API_URL = "https://pay.api.testnet.xrocket.exchange"
+
+class Unset(_Enum):
+    """Use ``Unset.VALUE`` to omit a field from an update request."""
+
+    VALUE = 0
+
 
 class xRocketPayAPI:
     """Client for the current xRocket Pay API.
@@ -420,7 +428,7 @@ class xRocketPayAPI:
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/invoice-payment-controller-create-invoice-payment-address
 
-        :param pay_network: Network code for payment.
+        :param pay_network: Network code for payment (TON, BSC, ETH, BTC, TRX, SOL, or LTC).
         :param invoice_id: xRocket Invoice ID. Either invoiceId or clientInvoiceId is required. If both are passed, invoiceId will be used.
         :param client_invoice_id: Client Invoice ID assigned by the client. Either invoiceId or clientInvoiceId is required.
         :return: ``InvoicePaymentAddress``.
@@ -430,10 +438,237 @@ class xRocketPayAPI:
             params=self.__identifier("invoiceId", invoice_id, "clientInvoiceId", client_invoice_id), body={"payNetwork": pay_network},
         ))
 
+    def create_personal_cheque(
+        self, asset: str, amount: str | int | float, target_type: str, target: str,
+        client_cheque_id: str | None = None, description: str | None = None, callback: ChequeCallback | None = None,
+    ) -> PersonalCheque:
+        """Create personal cheque.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-create-personal-cheque
+
+        Issue a personal cheque for a single recipient and a single redemption. The amount is reserved from
+        the application balance and can be redeemed in the Telegram bot or cancelled before redemption. Only
+        the Telegram user specified by the required targetType and target fields is allowed to redeem the
+        cheque, the user does not have to be registered in xRocket yet.
+
+        :param asset: Currency of transfer.
+        :param amount: Cheque amount.
+        :param target_type: Target type for cheque (only ``telegram_user_id``).
+        :param target: Telegram user id of the recipient.
+        :param client_cheque_id: Unique cheque ID in your system to prevent double spends.
+        :param description: Description for cheque.
+        :param callback: Webhook settings for cheque activation updates.
+        :return: ``PersonalCheque``.
+        """
+        body = self.__without_none(
+            asset=asset,
+            amount=self.__number_as_string(amount, "amount"),
+            targetType=target_type,
+            target=target,
+            clientChequeId=client_cheque_id,
+            description=description,
+            callback=self.__request_model(callback, ChequeCallback, "callback"),
+        )
+        return PersonalCheque.de_json(self._request("POST", "/api/v1/personal-cheques", body=body))
+
+    def get_personal_cheques_list(
+        self, from_date: str | None = None, to_date: str | None = None, target_type: str | None = None,
+        target: str | None = None, state: str | None = None, cursor: str | None = None, limit: int | None = None,
+    ) -> PersonalChequesList:
+        """Get list of personal cheques.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-get-personal-cheques
+
+        List personal cheques of the application from newest to oldest. Use this to monitor active and
+        redeemed cheques. Cancelled cheques are excluded from the list.
+
+        :param from_date: From date (ISO 8601).
+        :param to_date: To date (ISO 8601).
+        :param target_type: Target type for cheque. Only ``telegram_user_id`` is accepted.
+            Has to be passed together with target.
+        :param target: Telegram user id of the recipient, has to be passed together with targetType.
+        :param state: Cheque state. Either ``active`` or ``completed``.
+        :param cursor: Cursor for pagination.
+        :param limit: Page size, from 1 to 1000.
+        :return: ``PersonalChequesList``.
+        """
+        params = self.__without_none(fromDate=from_date, toDate=to_date, targetType=target_type, target=target, state=state, cursor=cursor, limit=limit)
+        return PersonalChequesList.de_json(self._request("GET", "/api/v1/personal-cheques", params=params))
+
+    def get_personal_cheque_info(
+        self, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> PersonalCheque:
+        """Get personal cheque info.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-get-personal-cheque
+
+        Fetch details of a personal cheque, including its state, amount and recipient. A cancelled cheque is
+        returned with the deleted flag set.
+
+        :param cheque_id: Cheque id. Either chequeId or clientChequeId is required.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``PersonalCheque``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        return PersonalCheque.de_json(self._request("GET", "/api/v1/personal-cheque", params=params))
+
+    def update_personal_cheque(
+        self, description: str | None | Unset = Unset.VALUE, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> PersonalCheque:
+        """Update personal cheque.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-update-personal-cheque
+
+        Modify an active unredeemed personal cheque. Only description can be updated, pass an empty string to
+        clear it. The recipient of the cheque cannot be changed.
+
+        :param description: Cheque description. Pass an empty string or ``None`` to clear it.
+            Omit it or pass ``Unset.VALUE`` to keep its current value.
+        :param cheque_id: Cheque id. Either chequeId or clientChequeId is required.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``PersonalCheque``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        body = {} if description is Unset.VALUE else {"description": description}
+        return PersonalCheque.de_json(self._request("PUT", "/api/v1/personal-cheques", params=params, body=body))
+
+    def delete_personal_cheque(
+        self, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> None:
+        """Delete personal cheque.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-delete-personal-cheque
+
+        Cancel an unredeemed personal cheque. Upon cancellation, the reserved funds are released back to the
+        application balance.
+
+        :param cheque_id: Cheque id. Either chequeId or clientChequeId is required.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``None``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        self._request("DELETE", "/api/v1/personal-cheques", params=params)
+
+    def create_multi_cheque(
+        self, asset: str, amount_per_user: str | int | float, users: int,
+        client_cheque_id: str | None = None, password: str | None = None, description: str | None = None, callback: ChequeCallback | None = None,
+    ) -> MultiCheque:
+        """Create multi-cheque.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-create-multi-cheque
+
+        Issue a cheque for several activations. The integrator sets the amount per recipient and the number of
+        recipients, the total is calculated by the server and reserved from the application balance once. The
+        cheque can be activated by different users until the reserved shares run out, and cancelled to return
+        the undistributed remainder.
+
+        :param asset: Currency of transfer.
+        :param amount_per_user: Amount per recipient in asset units.
+        :param users: Number of recipients, from 1 to 4294967295.
+        :param client_cheque_id: Unique cheque ID in your system to prevent double spends.
+        :param password: MultiCheque password, the recipient has to enter it to redeem the cheque.
+        :param description: Description for cheque.
+        :param callback: Webhook settings for cheque activation updates.
+        :return: ``MultiCheque``.
+        """
+        body = self.__without_none(
+            asset=asset,
+            amountPerUser=self.__number_as_string(amount_per_user, "amount_per_user"),
+            users=users,
+            clientChequeId=client_cheque_id,
+            password=password,
+            description=description,
+            callback=self.__request_model(callback, ChequeCallback, "callback"),
+        )
+        return MultiCheque.de_json(self._request("POST", "/api/v1/multi-cheques", body=body))
+
+    def get_multi_cheques_list(
+        self, from_date: str | None = None, to_date: str | None = None, state: str | None = None,
+        cursor: str | None = None, limit: int | None = None,
+    ) -> MultiChequesList:
+        """Get list of multi-cheques.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-get-multi-cheques
+
+        List the cheques of the application from the newest to the oldest. Cancelled cheques are excluded. The
+        list includes legacy cheques and cheques created through this resource. The items keep the original
+        amount, amount per recipient and number of recipients after payouts and cancellation.
+
+        :param from_date: From date (ISO 8601).
+        :param to_date: To date (ISO 8601).
+        :param state: MultiCheque state. One of ``active``, ``completed``, or ``error``.
+        :param cursor: Cursor for pagination.
+        :param limit: Page size, from 1 to 1000.
+        :return: ``MultiChequesList``.
+        """
+        params = self.__without_none(fromDate=from_date, toDate=to_date, state=state, cursor=cursor, limit=limit)
+        return MultiChequesList.de_json(self._request("GET", "/api/v1/multi-cheques", params=params))
+
+    def get_multi_cheque_info(
+        self, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> MultiCheque:
+        """Get multi-cheque info.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-get-multi-cheque
+
+        Fetch a cheque of the authenticated application, including a legacy cheque, by chequeId or
+        clientChequeId. chequeId takes priority. A cancelled cheque is returned with the deleted flag set.
+
+        :param cheque_id: MultiCheque id. Either chequeId or clientChequeId is required. If both are passed, chequeId is used.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``MultiCheque``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        return MultiCheque.de_json(self._request("GET", "/api/v1/multi-cheque", params=params))
+
+    def update_multi_cheque(
+        self, description: str | None | Unset = Unset.VALUE, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> MultiCheque:
+        """Update multi-cheque description.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-update-multi-cheque
+
+        Change the description of an active, uncancelled cheque of the authenticated application, including a
+        legacy cheque. Use chequeId or clientChequeId; chequeId takes priority. The description accepts up to
+        1000 characters. Pass an empty string or null to clear it, or omit the field to keep its value.
+        Financial fields cannot be changed.
+
+        :param description: MultiCheque description (pass an empty string or null to clear it, or omit it to keep its value).
+        :param cheque_id: MultiCheque id. Either chequeId or clientChequeId is required. If both are passed, chequeId is used.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``MultiCheque``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        body = {} if description is Unset.VALUE else {"description": description}
+        return MultiCheque.de_json(self._request("PUT", "/api/v1/multi-cheques", params=params, body=body))
+
+    def delete_multi_cheque(
+        self, cheque_id: str | None = None, client_cheque_id: str | None = None,
+    ) -> None:
+        """Cancel multi-cheque.
+
+        API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-delete-multi-cheque
+
+        Cancel an uncancelled active or error cheque of the authenticated application. Multi-cheques created
+        through this resource return the undistributed remainder. A legacy cheque in the active or error state
+        with exactly one reserve row for its asset returns the whole remaining reserve of that row, that is
+        everything not yet paid out, including unpaid shares and referral rewards. With a full reserve and no
+        payouts this is the cheque amount. The remaining activations are no longer paid out. A repeated
+        cancellation returns 404.
+
+        :param cheque_id: MultiCheque id. Either chequeId or clientChequeId is required. If both are passed, chequeId is used.
+        :param client_cheque_id: Unique cheque id in your system. Either chequeId or clientChequeId is required.
+        :return: ``None``.
+        """
+        params = self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)
+        self._request("DELETE", "/api/v1/multi-cheques", params=params)
+
     def create_cheque(self, asset: str, amount: str | int | float, client_cheque_id: str | None = None, password: str | None = None,
                       description: str | None = None, callback: ChequeCallback | None = None, url: ChequeUrl | None = None,
                       target_type: str | None = None, target: str | None = None) -> Cheque:
         """Create cheque.
+
+        Deprecated by xRocket. Use ``create_personal_cheque`` or ``create_multi_cheque``.
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/cheque-controller-create-cheque
         Issue a personal cheque to perform an accept-type payout. The amount is reserved from the application balance and can be redeemed by the recipient or cancelled before redemption. When targetType and target are set, only the addressed user is allowed to redeem the cheque.
@@ -449,6 +684,10 @@ class xRocketPayAPI:
         :param target: Target for cheque, has to be passed together with targetType.
         :return: ``Cheque``.
         """
+        print(
+            "Deprecation warning: method create_cheque is deprecated. "
+            "Use create_personal_cheque or create_multi_cheque instead."
+        )
         return Cheque.de_json(self._request("POST", "/api/v1/cheques", body=self.__without_none(
             asset=asset, amount=self.__number_as_string(amount, "amount"), clientChequeId=client_cheque_id, password=password, description=description,
             callback=self.__request_model(callback, ChequeCallback, "callback"),
@@ -458,6 +697,8 @@ class xRocketPayAPI:
     def get_cheques_list(self, from_date: str | None = None, to_date: str | None = None, target_type: str | None = None,
                 target: str | None = None, state: str | None = None, cursor: str | None = None, limit: int | None = None) -> ChequesList:
         """Get list of cheques.
+
+        Deprecated by xRocket. Use ``get_personal_cheques_list`` or ``get_multi_cheques_list``.
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/cheque-controller-get-cheques
         List personal cheques issued for accept-type transfers. Use this to monitor pending, redeemed, or cancelled cheques. Cancelled cheques are excluded from the list.
@@ -471,12 +712,18 @@ class xRocketPayAPI:
         :param limit: No description is provided.
         :return: ``ChequesList``.
         """
+        print(
+            "Deprecation warning: method get_cheques_list is deprecated. "
+            "Use get_personal_cheques_list or get_multi_cheques_list instead."
+        )
         return ChequesList.de_json(self._request("GET", "/api/v1/cheques", params=self.__without_none(
             fromDate=from_date, toDate=to_date, targetType=target_type, target=target, state=state, cursor=cursor, limit=limit,
         )))
 
     def get_cheque_info(self, cheque_id: str | None = None, client_cheque_id: str | None = None) -> Cheque:
         """Get cheque info.
+
+        Deprecated by xRocket. Use ``get_personal_cheque_info`` or ``get_multi_cheque_info``.
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/cheque-controller-get-cheque
         Fetch details of a personal cheque used for an accept-type payout, including status and reserved amount. A cancelled cheque is returned with the deleted flag set.
@@ -485,23 +732,35 @@ class xRocketPayAPI:
         :param client_cheque_id: Unique cheque id in your system.
         :return: ``Cheque``.
         """
+        print(
+            "Deprecation warning: method get_cheque_info is deprecated. "
+            "Use get_personal_cheque_info or get_multi_cheque_info instead."
+        )
         return Cheque.de_json(self._request("GET", "/api/v1/cheque", params=self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id)))
 
-    def update_cheque(self, description: str, cheque_id: str | None = None, client_cheque_id: str | None = None) -> Cheque:
+    def update_cheque(self, description: str | None, cheque_id: str | None = None, client_cheque_id: str | None = None) -> Cheque:
         """Update cheque.
+
+        Deprecated by xRocket. Use ``update_personal_cheque`` or ``update_multi_cheque``.
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/cheque-controller-update-cheque
         Modify an active unredeemed cheque. Only description can be updated, pass an empty string to clear it. The cheque must be in active state, not cancelled and not yet redeemed.
 
-        :param description: Cheque description (set empty string to clear description).
+        :param description: Cheque description (pass an empty string or null to clear it).
         :param cheque_id: Cheque id.
         :param client_cheque_id: Unique cheque id in your system.
         :return: ``Cheque``.
         """
+        print(
+            "Deprecation warning: method update_cheque is deprecated. "
+            "Use update_personal_cheque or update_multi_cheque instead."
+        )
         return Cheque.de_json(self._request("PUT", "/api/v1/cheques", params=self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id), body={"description": description}))
 
     def delete_cheque(self, cheque_id: str | None = None, client_cheque_id: str | None = None) -> None:
         """Delete cheque.
+
+        Deprecated by xRocket. Use ``delete_personal_cheque`` or ``delete_multi_cheque``.
 
         API: https://docs.xrocket.exchange/api/pay/reference/http/cheque-controller-delete-cheque
         Cancel an unredeemed personal cheque. Upon cancellation, the reserved funds are released back to the application balance.
@@ -510,6 +769,10 @@ class xRocketPayAPI:
         :param client_cheque_id: Unique cheque id in your system.
         :return: ``None``.
         """
+        print(
+            "Deprecation warning: method delete_cheque is deprecated. "
+            "Use delete_personal_cheque or delete_multi_cheque instead."
+        )
         self._request("DELETE", "/api/v1/cheques", params=self.__identifier("chequeId", cheque_id, "clientChequeId", client_cheque_id))
 
     def create_payout(self, target: str, target_type: str, asset: str, amount: str | int | float, client_payout_id: str | None = None,
@@ -519,7 +782,7 @@ class xRocketPayAPI:
         API: https://docs.xrocket.exchange/api/pay/reference/http/payout-controller-payout
 
         :param target: Target.
-        :param target_type: Target type.
+        :param target_type: Target type. Only ``telegram_user_id`` is accepted.
         :param asset: Asset of transfer.
         :param amount: Payout amount. A numeric value is encoded as an API string.
         :param client_payout_id: Unique payout ID in your system to prevent double spends.
@@ -563,7 +826,7 @@ class xRocketPayAPI:
         API: https://docs.xrocket.exchange/api/pay/reference/http/mass-payouts-controller-create-mass-payouts
 
         :param asset: Asset of payouts.
-        :param payouts: List of ``MassPayout`` instances to process.
+        :param payouts: List of ``MassPayout`` instances to process. Each target type must be ``telegram_user_id``.
         :return: ``MassPayouts``.
         """
         payout_data = []

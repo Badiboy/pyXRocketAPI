@@ -143,10 +143,12 @@ class App(xRocketObject):
 
     :param id: No description is provided.
     :param name: Name of current app.
+    :param feePercents: Fee for incoming transactions in percents.
     """
     def __init__(self):
         self.id = None
         self.name = None
+        self.feePercents = None
 
     @classmethod
     def de_json(cls, json_dict):
@@ -301,7 +303,7 @@ class Invoice(xRocketObject):
     :param description: Description for invoice.
     :param expiresIn: Invoice expires in milliseconds (from creation time).
     :param createdAt: Invoice creation time.
-    :param expiresAt: Invoice expiration time (null if no expiration).
+    :param expiresAt: Invoice expiration time as a string (null if no expiration).
     :param status: Invoice status. **WARNING**: This list may be extended in the future. Always use exact status comparison and handle unknown statuses gracefully.
     :param callback: Invoice webhook settings.
     :param url: Invoice user redirect URLs.
@@ -460,6 +462,130 @@ class Cheque(xRocketObject):
 
 
 # noinspection method-overriding
+class PersonalChequeLinks(xRocketObject):
+    """Activation links for a personal cheque.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-create-personal-cheque
+
+    :param telegramBotLink: Cheque activation telegram bot link.
+    """
+    def __init__(self):
+        self.telegramBotLink = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        return super(PersonalChequeLinks, cls).de_json(data, process_mode=2)
+
+
+# noinspection method-overriding
+class PersonalCheque(xRocketObject):
+    """A personal cheque returned by xRocket Pay.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-create-personal-cheque
+
+    :param chequeId: Cheque ID.
+    :param clientChequeId: Unique cheque ID in your system to prevent double spends.
+    :param asset: Currency of transfer.
+    :param amount: Cheque amount in asset units.
+    :param description: Description for cheque.
+    :param targetType: Target type for cheque.
+    :param target: Target for cheque.
+    :param links: Cheque activation links.
+    :param state: Cheque state.
+    :param deleted: Cheque is cancelled and the reserved funds are returned to the application balance.
+    :param callback: Webhook settings for the cheque.
+    """
+    def __init__(self):
+        self.chequeId = None
+        self.clientChequeId = None
+        self.asset = None
+        self.amount = None
+        self.description = None
+        self.targetType = None
+        self.target = None
+        self.links = None
+        self.state = None
+        self.deleted = None
+        self.callback = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(PersonalCheque, cls).de_json(data, process_mode=2)
+        if instance.amount is not None:
+            instance.amount = float(instance.amount)
+        if instance.links is not None:
+            instance.links = PersonalChequeLinks.de_json(instance.links)
+        if instance.callback is not None:
+            instance.callback = ChequeCallback.de_json(instance.callback)
+        return instance
+
+
+# noinspection method-overriding
+class MultiChequeLinks(xRocketObject):
+    """Activation links for a multi cheque.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-create-multi-cheque
+
+    :param telegramMiniAppLink: Cheque activation telegram mini app link.
+    """
+    def __init__(self):
+        self.telegramMiniAppLink = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        return super(MultiChequeLinks, cls).de_json(data, process_mode=2)
+
+
+# noinspection method-overriding
+class MultiCheque(xRocketObject):
+    """A multi cheque returned by xRocket Pay.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-create-multi-cheque
+
+    :param chequeId: Cheque ID.
+    :param clientChequeId: Unique cheque ID in your system to prevent double spends.
+    :param asset: Currency of transfer.
+    :param amount: Cheque amount in asset units.
+    :param amountPerUser: Original amount per recipient in asset units.
+    :param users: No description is provided.
+    :param description: Description for cheque.
+    :param links: Cheque activation links.
+    :param state: Cheque state.
+    :param deleted: Cheque is cancelled and the reserved funds are returned to the application balance.
+    :param callback: Webhook settings for the cheque.
+    """
+    def __init__(self):
+        self.chequeId = None
+        self.clientChequeId = None
+        self.asset = None
+        self.amount = None
+        self.amountPerUser = None
+        self.users = None
+        self.description = None
+        self.links = None
+        self.state = None
+        self.deleted = None
+        self.callback = None
+
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(MultiCheque, cls).de_json(data, process_mode=2)
+        if instance.amount is not None:
+            instance.amount = float(instance.amount)
+        if instance.amountPerUser is not None:
+            instance.amountPerUser = float(instance.amountPerUser)
+        if instance.links is not None:
+            instance.links = MultiChequeLinks.de_json(instance.links)
+        if instance.callback is not None:
+            instance.callback = ChequeCallback.de_json(instance.callback)
+        return instance
+
+
+# noinspection method-overriding
 class PayoutCallback(Dictionaryable, xRocketObject):
     """Webhook settings for a payout.
 
@@ -492,7 +618,8 @@ class Payout(xRocketObject):
     :param payoutId: Payout ID.
     :param clientPayoutId: Unique payout ID in your system to prevent double spends.
     :param target: Target.
-    :param targetType: Target type.
+    :param targetType: Target type from the payout request. For historical payouts without a stored
+        target, legacy app transfers and system refunds, ``user_id`` identifies the xRocket user.
     :param asset: Asset of payout.
     :param amount: Payout amount.
     :param description: Payout description.
@@ -1087,6 +1214,44 @@ class ChequesList(xPage):
 
 
 # noinspection method-overriding
+class PersonalChequesList(xPage):
+    """Paginated list of personal cheques.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-get-personal-cheques
+
+    :param items: No description is provided.
+    :param pagination: No description is provided.
+    """
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(PersonalChequesList, cls).de_json(data)
+        instance.items = [PersonalCheque.de_json(item) for item in instance.items]
+        if instance.pagination is not None:
+            instance.pagination = CursorPagination.de_json(instance.pagination)
+        return instance
+
+
+# noinspection method-overriding
+class MultiChequesList(xPage):
+    """Paginated list of multi cheques.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-get-multi-cheques
+
+    :param items: No description is provided.
+    :param pagination: No description is provided.
+    """
+    @classmethod
+    def de_json(cls, json_dict):
+        data = cls.check_json(json_dict)
+        instance = super(MultiChequesList, cls).de_json(data)
+        instance.items = [MultiCheque.de_json(item) for item in instance.items]
+        if instance.pagination is not None:
+            instance.pagination = CursorPagination.de_json(instance.pagination)
+        return instance
+
+
+# noinspection method-overriding
 class PayoutsList(xPage):
     """Paginated list of payouts.
 
@@ -1229,7 +1394,7 @@ class MassPayout(Dictionaryable, xRocketObject):
     API: https://docs.xrocket.exchange/api/pay/reference/http/mass-payouts-controller-create-mass-payouts
 
     :param target: Target.
-    :param targetType: Target type (only TelegramUserId is supported for mass payouts).
+    :param targetType: Target type (only ``telegram_user_id`` is supported for mass payouts).
     :param amount: Payout amount.
     :param clientPayoutId: Unique payout ID in your system to prevent double spends.
     :param description: Payout description.
@@ -1292,7 +1457,8 @@ class MassPayoutError(xRocketObject):
     API: https://docs.xrocket.exchange/api/pay/reference/http/mass-payouts-controller-create-mass-payouts
 
     :param target: Target.
-    :param targetType: Target type (only TelegramUserId is supported for mass payouts).
+    :param targetType: Target type reported by the API (``user_id``, ``telegram_user_id``, or
+        ``telegram_username``).
     :param amount: Payout amount.
     :param clientPayoutId: Unique payout ID in your system to prevent double spends.
     :param description: Payout description.

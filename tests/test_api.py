@@ -38,17 +38,7 @@ from pyXRocketAPI.models import (
 )
 
 
-class Response:
-    def __init__(self, status_code=200, data=None, text=""):
-        self.status_code = status_code
-        self._data = data
-        self.text = text
-        self.content = b"" if data is None else b"json"
-
-    def json(self):
-        if isinstance(self._data, Exception):
-            raise self._data
-        return self._data
+from tests._helpers import Response
 
 
 class XRocketPayAPITests(unittest.TestCase):
@@ -62,8 +52,8 @@ class XRocketPayAPITests(unittest.TestCase):
         self.request.return_value = response
         return xRocketPayAPI(token=token, timeout=5)
 
-    def test_package_version_is_1_0_0(self):
-        self.assertEqual(__version__, "1.0.0")
+    def test_package_version_is_1_1_0(self):
+        self.assertEqual(__version__, "1.1.0")
 
     def test_public_health_requires_no_token(self):
         client = self.client(Response(data={

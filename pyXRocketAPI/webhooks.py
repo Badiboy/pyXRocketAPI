@@ -35,8 +35,18 @@ Use :func:`parse_and_verify_webhook` for the usual case::
 
 The returned object is one of :class:`InvoiceStatusChangedWebhook`,
 :class:`PaymentStatusChangedWebhook`, :class:`ChequeWebhook`,
+:class:`PersonalChequeWebhook`, :class:`MultiChequeWebhook`,
 :class:`PayoutWebhook`, :class:`WithdrawalWebhook`, :class:`SwapWebhook`, or
 :class:`UnknownWebhook`.
+
+During cheque migration, route deliveries by their top-level ``type``.
+Each cheque keeps the webhook type of the resource used to create it.
+Personal cheques emit an event on redemption. Multi-cheques emit events
+on completion and on transitions between active and error.
+Use the REST response to confirm creation, description changes, and
+cancellation, since those operations do not emit cheque webhooks.
+
+See https://docs.xrocket.exchange/api/pay/migration-cheques.
 
 The top-level webhook ``id`` identifies a delivery and remains stable across
 retries. Persist and deduplicate this value in application storage before an
@@ -71,7 +81,7 @@ from .exceptions import (
     xRocketWebhookSignatureException,
     xRocketWebhookUnsupportedVersionException,
 )
-from .models import Cheque, Invoice, InvoicePayment, Payout, Swap, Withdrawal, xRocketObject
+from .models import Cheque, Invoice, InvoicePayment, MultiCheque, Payout, PersonalCheque, Swap, Withdrawal, xRocketObject
 
 
 # noinspection method-overriding
@@ -232,6 +242,52 @@ class ChequeWebhook(xRocketWebhook):
         data = cls.check_json(json_dict)
         instance = super(ChequeWebhook, cls).de_json(data)
         instance.data = Cheque.de_json(instance.data)
+        return instance
+
+
+class PersonalChequeWebhook(xRocketWebhook):
+    """Webhook reporting an update to a personal cheque.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/personal-cheque-controller-create-personal-cheque
+
+    :param id: Unique webhook delivery id, can be used by the receiver for idempotency.
+    :param timestamp: When webhook was sent.
+    :param type: Webhook type. This value is ``personal_cheque``.
+    :param data: Updated ``PersonalCheque``.
+    """
+
+    @classmethod
+    def de_json(cls, json_dict):
+        """Decode a personal cheque webhook.
+
+        :param json_dict: Parsed webhook envelope.
+        :return: ``PersonalChequeWebhook``.
+        """
+        instance = super(PersonalChequeWebhook, cls).de_json(json_dict)
+        instance.data = PersonalCheque.de_json(instance.data)
+        return instance
+
+
+class MultiChequeWebhook(xRocketWebhook):
+    """Webhook reporting an update to a multi cheque.
+
+    API: https://docs.xrocket.exchange/api/pay/reference/http/multi-cheque-controller-create-multi-cheque
+
+    :param id: Unique webhook delivery id, can be used by the receiver for idempotency.
+    :param timestamp: When webhook was sent.
+    :param type: Webhook type. This value is ``multi_cheque``.
+    :param data: Updated ``MultiCheque``.
+    """
+
+    @classmethod
+    def de_json(cls, json_dict):
+        """Decode a multi-cheque webhook.
+
+        :param json_dict: Parsed webhook envelope.
+        :return: ``MultiChequeWebhook``.
+        """
+        instance = super(MultiChequeWebhook, cls).de_json(json_dict)
+        instance.data = MultiCheque.de_json(instance.data)
         return instance
 
 
@@ -417,6 +473,12 @@ def parse_webhook(payload: bytes | bytearray | str | Mapping[str, Any]) -> xRock
     if webhook_type == "cheque":
         _require_mapping(envelope["data"], "data")
         return ChequeWebhook.de_json(envelope)
+    if webhook_type == "personal_cheque":
+        _require_mapping(envelope["data"], "data")
+        return PersonalChequeWebhook.de_json(envelope)
+    if webhook_type == "multi_cheque":
+        _require_mapping(envelope["data"], "data")
+        return MultiChequeWebhook.de_json(envelope)
     if webhook_type == "payout":
         _require_mapping(envelope["data"], "data")
         return PayoutWebhook.de_json(envelope)
